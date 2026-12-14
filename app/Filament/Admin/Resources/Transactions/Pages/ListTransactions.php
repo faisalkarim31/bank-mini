@@ -25,6 +25,7 @@ class ListTransactions extends ListRecords
     public ?string $typeFilter = null;
     public ?string $dateFrom = null;
     public ?string $dateUntil = null;
+    public ?string $trashedFilter = null;
 
     public function syncStatsFilters(): void
     {

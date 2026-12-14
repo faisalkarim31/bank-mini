@@ -12,6 +12,8 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\RestoreAction;
 use Filament\Forms;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
@@ -67,7 +69,7 @@ class TransactionResource extends Resource
                     ->numeric()
                     ->prefix('Rp')
                     ->required()
-                    ->minValue(1000)
+                    ->minValue(0)
                     ->mask(RawJs::make('$money($input, \',\', \'.\')'))
                     ->stripCharacters('.')
                     ->rule(function (Get $get, string $operation) {
@@ -244,8 +246,15 @@ class TransactionResource extends Resource
                     ->modalFooterActionsAlignment(Alignment::End)
                     ->stickyModalHeader()
                     ->stickyModalFooter()
-                    ->visible(fn (Transaction $record) => Auth::user()?->role === 'admin'
+                    ->visible(fn (Transaction $record) => in_array(Auth::user()?->role, ['admin', 'teller'])
+                        && ! $record->trashed()
                         && (bool) $record->customer?->is_active)
+                    // Bulatkan nominal (50000.00 menjadi 50000) sebelum masuk ke mask uang
+                    ->mutateRecordDataUsing(function (array $data): array {
+                        $data['amount'] = (int) round((float) $data['amount']);
+
+                        return $data;
+                    })
                     ->mutateFormDataUsing(function (array $data): array {
                         unset($data['customer_id']);
 
@@ -279,6 +288,71 @@ class TransactionResource extends Resource
                             $record->transaction_code . ' · ' . ($record->customer?->full_name ?? '-'),
                         );
                     }),
+
+                DeleteAction::make()
+                    ->label('Hapus')
+                    ->modalHeading('Hapus Transaksi')
+                    ->modalDescription('Transaksi ini akan dihapus dan saldo nasabah disesuaikan kembali.')
+                    ->modalSubmitActionLabel('Hapus')
+                    ->modalCancelActionLabel('Batalkan')
+                    ->modalWidth('sm')
+                    ->modalAlignment(Alignment::Start)
+                    ->modalFooterActionsAlignment(Alignment::End)
+                    ->successNotificationTitle('Transaksi dihapus')
+                    ->visible(fn (Transaction $record) => ! $record->trashed()
+                        && (Auth::user()?->role === 'admin' || $record->created_at->isToday()))
+                    ->before(function (Transaction $record, DeleteAction $action) {
+                        if ($record->balanceAfterRemoval() < 0) {
+                            Notification::make()
+                                ->title('Transaksi tidak bisa dihapus')
+                                ->body('Saldo nasabah akan menjadi minus karena transaksi lain sudah memakai saldo ini.')
+                                ->danger()
+                                ->send();
+
+                            $action->halt();
+                        }
+                    })
+                    ->after(function (Transaction $record, $livewire) {
+                        $livewire->dispatch('transaction-saved');
+
+                        AuditLog::record(
+                            'Hapus Transaksi',
+                            $record,
+                            $record->transaction_code . ' · ' . ($record->customer?->full_name ?? '-'),
+                        );
+                    }),
+
+                // RestoreAction::make()
+                //     ->label('Pulihkan')
+                //     ->modalHeading('Pulihkan Transaksi')
+                //     ->modalDescription('Transaksi ini akan dikembalikan dan saldo nasabah disesuaikan lagi.')
+                //     ->modalSubmitActionLabel('Pulihkan')
+                //     ->modalCancelActionLabel('Batalkan')
+                //     ->modalWidth('sm')
+                //     ->modalAlignment(Alignment::Start)
+                //     ->modalFooterActionsAlignment(Alignment::End)
+                //     ->successNotificationTitle('Transaksi dipulihkan')
+                //     ->visible(fn (Transaction $record) => $record->trashed() && Auth::user()?->role === 'admin')
+                //     ->before(function (Transaction $record, RestoreAction $action) {
+                //         if ($record->balanceAfterRestore() < 0) {
+                //             Notification::make()
+                //                 ->title('Transaksi tidak bisa dipulihkan')
+                //                 ->body('Saldo nasabah saat ini tidak cukup untuk transaksi ini.')
+                //                 ->danger()
+                //                 ->send();
+
+                //             $action->halt();
+                //         }
+                //     })
+                //     ->after(function (Transaction $record, $livewire) {
+                //         $livewire->dispatch('transaction-saved');
+
+                //         AuditLog::record(
+                //             'Pulihkan Transaksi',
+                //             $record,
+                //             $record->transaction_code . ' · ' . ($record->customer?->full_name ?? '-'),
+                //         );
+                //     }),
             ]);
     }
 

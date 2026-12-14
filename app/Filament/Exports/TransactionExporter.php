@@ -34,6 +34,8 @@ class TransactionExporter extends DefaultValueBinder implements
     {
         $query = clone $this->tableQuery;
 
+        $query->withoutTrashed();
+
         if (Auth::user()?->role === 'teller') {
             $query->whereDate('created_at', today()->toDateString());
         }
